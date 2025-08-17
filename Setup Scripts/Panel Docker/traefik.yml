@@ -1,0 +1,69 @@
+services:
+  traefik:
+    image: traefik:v2.10
+    container_name: traefik
+    restart: unless-stopped
+
+    # 80/443 publish – 8080 dashboard sadece container içinde, dışarı publish etmiyoruz
+    ports:
+      - "80:80"
+      - "443:443"
+
+    networks:
+      - core_net
+
+    # ACME storage ve docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/letsencrypt:/letsencrypt
+
+    # Traefik ana ayarları (flag’ler)
+    command:
+      # Provider
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+
+      # EntryPoints
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+
+      # ACME (Let's Encrypt) – http-01 ile 80 üzerinden doğrulama
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge=true
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+
+      # Sağlık kontrol ve debug (geçici olarak level=DEBUG bırakıyoruz; işler yoluna girince INFO yap)
+      - --ping=true
+      - --log.level=DEBUG
+
+      # Dashboard'ı sadece internal service olarak aç (8080 publish etmiyoruz)
+      - --api.dashboard=true
+      - --api.debug=false
+
+    labels:
+      # Bu container'da Traefik enable
+      - "traefik.enable=true"
+
+      # Dashboard'ı HTTPS altında yayınla:
+      # Örn: https://prom.yr5.net/traefik
+      - "traefik.http.routers.traefik.rule=Host(`${PROM_DOMAIN}`) && PathPrefix(`/traefik`)"
+      - "traefik.http.routers.traefik.entrypoints=websecure"
+      - "traefik.http.routers.traefik.tls.certresolver=le"
+
+      # /traefik prefix'ini içerdeki dashboard'a şeffaf ilet
+      - "traefik.http.middlewares.traefik-strip.stripprefix.prefixes=/traefik"
+      - "traefik.http.routers.traefik.middlewares=traefik-strip"
+
+      # Dashboard internal servise bağla
+      - "traefik.http.routers.traefik.service=api@internal"
+
+      # (İstersen) BasicAuth eklemek için:
+      # - "traefik.http.middlewares.tauth.basicauth.users=admin:$$apr1$$n6Q... (htpasswd ile üret)"
+      # - "traefik.http.routers.traefik.middlewares=tauth,traefik-strip"
+
+networks:
+  core_net:
+    external: true

@@ -1,0 +1,12 @@
+PANEL_DOMAIN=panel.yr5.net
+GRAFANA_DOMAIN=grafana.yr5.net
+PROM_DOMAIN=prom.yr5.net
+ALERT_DOMAIN=alert.yr5.net
+LOKI_DOMAIN=loki.yr5.net
+PORTAINER_DOMAIN=portainer.yr5.net
+PGADMIN_DOMAIN=pgadmin.yr5.net
+METABASE_DOMAIN=metabase.yr5.net
+PG_HOST=178.20.231.210
+PG_DB=marzban
+PG_USER=marzban
+PG_PASS=kUakxudhOszuNDl

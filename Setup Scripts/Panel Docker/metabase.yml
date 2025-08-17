@@ -1,0 +1,21 @@
+
+version: "3.9"
+services:
+  metabase:
+    image: metabase/metabase:latest
+    container_name: metabase
+    environment:
+      - MB_DB_FILE=/metabase-data/metabase.db
+    volumes:
+      - ./metabase/data:/metabase-data
+    networks:
+      - ${CORE_NET}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.metabase.rule=Host(`${METABASE_DOMAIN}`)"
+      - "traefik.http.routers.metabase.entrypoints=websecure"
+      - "traefik.http.routers.metabase.tls.certresolver=le"
+      - "traefik.http.services.metabase.loadbalancer.server.port=3000"
+networks:
+  ${CORE_NET}:
+    external: true

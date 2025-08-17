@@ -1,0 +1,59 @@
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    networks:
+      - core_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  marzban:
+    image: gozargah/marzban:latest
+    container_name: marzban
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # Redis
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+
+      # Postgres (senin .env'inden gelecek)
+      # Örn: PG_HOST=178.20.231.210, PG_PORT=5432, PG_DB=marzban, PG_USER=marzban, PG_PASS=...
+      DATABASE_URL: "postgresql+psycopg2://${PG_USER}:${PG_PASS}@${PG_HOST}:${PG_PORT}/${PG_DB}"
+
+      # Marzban kendi TLS'ini kullanmayacak; Traefik terminate ediyor.
+      # Bu yüzden sadece 0.0.0.0:8000'e bind edeceğiz:
+      UVICORN_HOST: "0.0.0.0"
+      UVICORN_PORT: "8000"
+
+    # Bazı imaj sürümleri UVICORN_* env'lerini yok sayabiliyor.
+    # O yüzden garanti olsun diye önce migration, sonra uvicorn'u kendimiz başlatıyoruz.
+    command: >
+      bash -lc "
+      alembic upgrade head &&
+      uvicorn main:app --host 0.0.0.0 --port 8000
+      "
+
+    expose:
+      - "8000"
+
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: core_net
+      traefik.http.routers.marzban.entrypoints: websecure
+      traefik.http.routers.marzban.rule: Host(`${MARZBAN_DOMAIN}`)
+      traefik.http.routers.marzban.tls.certresolver: le
+      traefik.http.services.marzban.loadbalancer.server.port: "8000"
+
+    networks:
+      - core_net
+
+networks:
+  core_net:
+    external: true

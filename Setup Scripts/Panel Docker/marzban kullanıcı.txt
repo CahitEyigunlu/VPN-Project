@@ -1,0 +1,8 @@
+
+root@178-20-231-209:/home/PanelDocker#
+root@178-20-231-209:/home/PanelDocker# docker exec -it marzban sh -lc '
+  cd /code
+  python3 marzban-cli.py --help || true
+  python3 marzban-cli.py admin create --username admin --password "rSYxgFbn61rncTv"
+  python3 marzban-cli.py admin list
+'

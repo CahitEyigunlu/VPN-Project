@@ -1,0 +1,19 @@
+
+version: "3.9"
+services:
+  alertmanager:
+    image: prom/alertmanager:latest
+    container_name: alertmanager
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    networks:
+      - ${CORE_NET}
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.alert.rule=Host(`${ALERT_DOMAIN}`)"
+      - "traefik.http.routers.alert.entrypoints=websecure"
+      - "traefik.http.routers.alert.tls.certresolver=le"
+      - "traefik.http.services.alert.loadbalancer.server.port=9093"
+networks:
+  ${CORE_NET}:
+    external: true
