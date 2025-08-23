@@ -1,59 +1,40 @@
-services:
-  redis:
-    image: redis:7-alpine
-    container_name: redis
-    restart: unless-stopped
-    networks:
-      - core_net
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-
-  marzban:
-    image: gozargah/marzban:latest
-    container_name: marzban
-    restart: unless-stopped
-    depends_on:
-      redis:
-        condition: service_healthy
-    environment:
-      # Redis
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-
-      # Postgres (senin .env'inden gelecek)
-      # Örn: PG_HOST=178.20.231.210, PG_PORT=5432, PG_DB=marzban, PG_USER=marzban, PG_PASS=...
-      DATABASE_URL: "postgresql+psycopg2://${PG_USER}:${PG_PASS}@${PG_HOST}:${PG_PORT}/${PG_DB}"
-
-      # Marzban kendi TLS'ini kullanmayacak; Traefik terminate ediyor.
-      # Bu yüzden sadece 0.0.0.0:8000'e bind edeceğiz:
-      UVICORN_HOST: "0.0.0.0"
-      UVICORN_PORT: "8000"
-
-    # Bazı imaj sürümleri UVICORN_* env'lerini yok sayabiliyor.
-    # O yüzden garanti olsun diye önce migration, sonra uvicorn'u kendimiz başlatıyoruz.
-    command: >
-      bash -lc "
-      alembic upgrade head &&
-      uvicorn main:app --host 0.0.0.0 --port 8000
-      "
-
-    expose:
-      - "8000"
-
-    labels:
-      traefik.enable: "true"
-      traefik.docker.network: core_net
-      traefik.http.routers.marzban.entrypoints: websecure
-      traefik.http.routers.marzban.rule: Host(`${MARZBAN_DOMAIN}`)
-      traefik.http.routers.marzban.tls.certresolver: le
-      traefik.http.services.marzban.loadbalancer.server.port: "8000"
-
-    networks:
-      - core_net
+name: marzban-stack
 
 networks:
   core_net:
     external: true
+
+services:
+  marzban:
+    build:
+      context: .
+      dockerfile: Dockerfile.marzban
+    image: marzban-with-psycopg2:0.8.4
+    container_name: marzban
+    restart: unless-stopped
+    environment:
+      # İlk kurulum için admin; panele giriş yaptıktan sonra bunları kaldırın/değiştirin
+      SUDO_USERNAME: admin
+      SUDO_PASSWORD: ChangeMe#12345
+      SQLALCHEMY_DATABASE_URL: ${SQLALCHEMY_DATABASE_URL}
+    expose:
+      - "8000"
+    ports:
+      - "2053:2053/tcp"
+      - "2083:2083/tcp"
+      - "2096:2096/tcp"
+      - "2087:2087/tcp"
+    volumes:
+      - marzban_data:/var/lib/marzban
+    networks:
+      - core_net
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.marzban.rule=Host(`${PANEL_DOMAIN}`)"
+      - "traefik.http.routers.marzban.entrypoints=websecure"
+      - "traefik.http.routers.marzban.tls.certresolver=le"
+      - "traefik.http.services.marzban.loadbalancer.server.port=8000"
+
+volumes:
+  marzban_data:
+    name: marzban_data

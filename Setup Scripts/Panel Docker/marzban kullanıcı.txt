@@ -1,8 +1,41 @@
 
+docker exec -it marzban sh -lc '
+set -e
+. /etc/os-release || true
+if echo "$ID_LIKE $ID" | grep -qi alpine; then
+  apk add --no-cache python3 py3-pip gcc musl-dev libffi-dev openssl-dev cargo
+else
+  apt-get update
+  DEBIAN_FRONTEND=noninteractive apt-get install -y python3-pip build-essential python3-dev libffi-dev libssl-dev
+fi
+
+python3 -m pip install --upgrade pip
+python3 -m pip install --no-cache-dir \
+  python-dotenv \
+  python-decouple \
+  "passlib[bcrypt]" \
+  "textual>=0.55" \
+  "rich>=13.3.3" \
+  "markdown-it-py[linkify,plugins]>=2.1.0" \
+  "mdit-py-plugins>=0.5.0" \
+  "typing_extensions>=4.4.0"
+
+if command -v marzban-cli >/dev/null 2>&1; then
+  marzban-cli admin create --sudo -u admin --password "rSYxgFbn61rncTv" || true
+  marzban-cli admin list || true
+else
+  cd /code
+  python3 marzban-cli.py admin create --sudo --username admin --password "rSYxgFbn61rncTv" || true
+  python3 marzban-cli.py admin list || true
+fi
+'
+
+
+
 root@178-20-231-209:/home/PanelDocker#
 root@178-20-231-209:/home/PanelDocker# docker exec -it marzban sh -lc '
   cd /code
   python3 marzban-cli.py --help || true
-  python3 marzban-cli.py admin create --username admin --password "rSYxgFbn61rncTv"
+  python3 marzban-cli.py admin create --username  admin --password "rSYxgFbn61rncTv"
   python3 marzban-cli.py admin list
 '

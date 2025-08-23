@@ -1,0 +1,253 @@
+
+Haklısınız: “FROM: command not found” hatası **Dockerfile içeriğini shell’e yapıştırdığınız** için geliyor. O satırlar **bir dosyaya yazılıp** `docker compose build` ile derlenmeli. Aşağıdaki adımları 209 sunucusunda birebir uygulayın; hepsi kopyala-yapıştır çalışır.
+
+---
+
+# 1) Dizinleri oluşturun
+
+```bash
+mkdir -p /home/PanelDocker/v2board/{php,nginx,app}
+cd /home/PanelDocker/v2board
+```
+
+# 2) V2Board kaynak kodunu alın
+
+```bash
+git clone https://github.com/v2board/v2board app
+```
+
+# 3) PHP-FPM image’i için **Dockerfile** yazın
+
+```bash
+cat > php/Dockerfile <<'DOCKERFILE'
+FROM php:8.2-fpm-alpine
+RUN apk add --no-cache git unzip bash icu-dev oniguruma-dev libzip-dev \
+ && docker-php-ext-install pdo_mysql bcmath intl zip opcache \
+ && pecl install redis && docker-php-ext-enable redis
+# Composer
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+WORKDIR /var/www/html
+DOCKERFILE
+```
+
+# 4) **nginx.conf** yazın
+
+```bash
+cat > nginx/nginx.conf <<'NGINX'
+user  nginx;
+worker_processes  auto;
+events { worker_connections 1024; }
+http {
+  include       /etc/nginx/mime.types;
+  server {
+    listen 80;
+    server_name _;
+    root /var/www/html/public;
+    index index.php;
+
+    location / {
+      try_files $uri $uri/ /index.php?$query_string;
+    }
+    location ~ \.php$ {
+      include fastcgi_params;
+      fastcgi_pass v2-php:9000;
+      fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+    }
+  }
+}
+NGINX
+```
+
+# 5) **docker-compose.yml** yazın (Traefik arkası)
+
+```yaml
+cat > docker-compose.yml <<'YAML'
+version: "3.8"
+
+networks:
+  core_net:
+    external: true
+
+volumes:
+  mariadb_data:
+  redis_data:
+
+services:
+  mariadb:
+    image: mariadb:10.11
+    command: ["--character-set-server=utf8mb4","--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MYSQL_DATABASE: v2board
+      MYSQL_USER: v2board
+      MYSQL_PASSWORD: "CHANGE_ME_DB_PASS"
+      MYSQL_ROOT_PASSWORD: "CHANGE_ME_ROOT_PASS"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    networks: [core_net]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server","--appendonly","yes"]
+    volumes:
+      - redis_data:/data
+    networks: [core_net]
+
+  v2-php:
+    build:
+      context: ./php
+    environment:
+      APP_ENV: production
+    volumes:
+      - ./app:/var/www/html
+    depends_on: [mariadb, redis]
+    networks: [core_net]
+
+  v2-nginx:
+    image: nginx:1.25-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./app:/var/www/html:ro
+    depends_on: [v2-php]
+    networks: [core_net]
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.v2board.rule=Host(`v2.yr5.net`)"
+      - "traefik.http.routers.v2board.entrypoints=websecure"
+      - "traefik.http.routers.v2board.tls.certresolver=letsencrypt"
+      - "traefik.http.services.v2board.loadbalancer.server.port=80"
+YAML
+```
+
+> Notlar:
+> • `core_net` zaten var → iyi.
+> • Traefik’te entrypoint adı sizde farklıysa (`web`, `websecure` vb.), label’ları ona göre düzeltin.
+> • DNS’te `v2.yr5.net` A kaydı 178.20.231.209’u göstermeli.
+
+# 6) Servisleri derleyip başlatın
+
+```bash
+docker compose build v2-php
+docker compose up -d mariadb redis v2-php
+```
+
+# 7) V2Board uygulama hazırlığı
+
+```bash
+# Composer bağımlılıkları
+docker compose exec v2-php bash -lc "cd /var/www/html && composer install --no-dev --optimize-autoloader"
+
+# .env oluştur + APP_KEY üret
+cp app/.env.example app/.env
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan key:generate"
+
+# .env dosyasını düzenleyin (DB/REDIS/APP_URL):
+sed -i 's|APP_URL=.*|APP_URL=https://v2.yr5.net|g' app/.env
+sed -i 's|DB_CONNECTION=.*|DB_CONNECTION=mysql|g' app/.env
+sed -i 's|DB_HOST=.*|DB_HOST=mariadb|g' app/.env
+sed -i 's|DB_PORT=.*|DB_PORT=3306|g' app/.env
+sed -i 's|DB_DATABASE=.*|DB_DATABASE=v2board|g' app/.env
+sed -i 's|DB_USERNAME=.*|DB_USERNAME=v2board|g' app/.env
+sed -i 's|DB_PASSWORD=.*|DB_PASSWORD=CHANGE_ME_DB_PASS|g' app/.env
+
+# Laravel izinleri ve link
+docker compose exec v2-php bash -lc "cd /var/www/html && chmod -R 775 storage bootstrap/cache && php artisan storage:link"
+
+# Migrasyon + cache
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan migrate --force"
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan config:cache route:cache view:cache"
+```
+
+# 8) Nginx’i açın (ve Traefik yönlendirsin)
+
+```bash
+docker compose up -d v2-nginx
+docker compose ps
+docker compose logs --tail=100 v2-nginx
+```
+
+Tarayıcıdan: `https://v2.yr5.net` → V2Board giriş ekranı gelmeli.
+
+---
+
+## 207 ve 208’i **V2Board Node** yapmak (XrayR ile)
+
+Bu iki node’da (xray kurulu) **XrayR** ile V2Board’a bağlanın. XrayR, panel API’si üzerinden NodeID + APIKey ile çalışır.
+
+1. **V2Board Admin → Nodes** kısmında her sunucu için Node oluşturun → `NodeID` ve `ApiKey` not edin.
+2. **XrayR kurun** (207 ve 208):
+
+```bash
+bash <(curl -Ls https://cdn.jsdelivr.net/gh/missuo/XrayR-V2Board/install.sh)
+```
+
+3. `/etc/XrayR/config.yml` örnek (her node için ID/Key farklı olacak):
+
+```yaml
+Log:
+  Level: warning
+DnsConfigPath: ""
+Nodes:
+  - PanelType: "V2board"
+    ApiConfig:
+      ApiHost: "https://v2.yr5.net"
+      ApiKey: "PASTE_V2BOARD_API_KEY"
+      NodeID:  "PASTE_NODE_ID"
+      NodeType: "V2ray"   # V2ray / Trojan / Shadowsocks
+      Timeout: 30
+    ControllerConfig:
+      EnableDNS: false
+      CertConfig:
+        Enable: false
+        CertFile: ""
+        KeyFile: ""
+```
+
+4. **Servisi başlatın**
+
+```bash
+systemctl enable XrayR
+systemctl restart XrayR
+journalctl -u XrayR -f
+```
+
+> Uyarı: 207/208’de mevcut “xray” servisi port tutuyorsa, çakışma olmaması için kapatın (XrayR kendi çekirdeğini yönetir).
+
+---
+
+## Sık görülen takılmalar ve hızlı kontroller
+
+* **Traefik route gelmiyor:** `docker ps | grep traefik`, Traefik log’da `v2board` router’ını görüyor musunuz? EntryPoint/Resolver isimleri eşleşmeli.
+* **500/404:** `docker compose logs v2-php v2-nginx`, `php artisan migrate` tamam mı, `storage` izinleri doğru mu?
+* **DB bağlantı hatası:** `.env` içindeki MySQL bilgileri Compose’daki ile aynı mı? MariaDB konteyneri sağlıklı mı?
+
+---
+
+İsterseniz `v2.yr5.net` yerine `panel.yr5.net` veya başka bir subdomain kullanabiliriz; sadece Compose’daki Traefik label’ını ve `.env` → `APP_URL` değerini güncellemek yeterli.
+Takıldığınız adım olursa çıktıyı paylaşın; birlikte düzelterek ilerleyelim.
+
+
+##########################################################################################################################################################################
+
+
+# Composer bağımlılıkları
+docker compose exec v2-php bash -lc "cd /var/www/html && composer install --no-dev --optimize-autoloader"
+
+# .env oluştur + APP_KEY üret
+cp app/.env.example app/.env
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan key:generate"
+
+# .env dosyasını düzenleyin (DB/REDIS/APP_URL):
+sed -i 's|APP_URL=.*|APP_URL=https://v2.yr5.net|g' app/.env
+sed -i 's|DB_CONNECTION=.*|DB_CONNECTION=mysql|g' app/.env
+sed -i 's|DB_HOST=.*|DB_HOST=mariadb|g' app/.env
+sed -i 's|DB_PORT=.*|DB_PORT=3306|g' app/.env
+sed -i 's|DB_DATABASE=.*|DB_DATABASE=v2board|g' app/.env
+sed -i 's|DB_USERNAME=.*|DB_USERNAME=v2board|g' app/.env
+sed -i 's|DB_PASSWORD=.*|DB_PASSWORD=rSYxgFbn61rncTv|g' app/.env
+
+# Laravel izinleri ve link
+docker compose exec v2-php bash -lc "cd /var/www/html && chmod -R 775 storage bootstrap/cache && php artisan storage:link"
+
+# Migrasyon + cache
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan migrate --force"
+docker compose exec v2-php bash -lc "cd /var/www/html && php artisan config:cache route:cache view:cache"
